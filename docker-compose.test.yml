@@ -1,10 +1,17 @@
 # Lokaler Teststand (Docker Desktop) — Compose-Projekt "pokecollect-test".
 # Zweck: Browser-Verifikation vor jedem Release, ohne Prod-Runden.
+#   Einmal: sh scripts/teststand.sh einrichten   (legt den lokalen Zugang an)
 #   Start:  sh scripts/teststand.sh up
 #   Seed:   sh scripts/teststand.sh seed
 #   Stop:   sh scripts/teststand.sh down   (reset = down + Volumes löschen)
 # Web http://localhost:3021 · API http://localhost:3020 · Postgres nur intern.
-# Testdaten/Test-Secrets — bewusst hart verdrahtet, hier liegt nichts Echtes.
+#
+# Zugang (#96): Passwort-Hash und Token-Geheimnis stehen NICHT in dieser Datei.
+# Sie kommen aus einer lokalen, nie committeten Datei (Vorlage
+# .env.test.local.example), die teststand.sh lädt. Fehlen sie, bricht Compose
+# beim Laden dieser Datei ab — es gibt keinen öffentlichen Standardwert, auf
+# den der Teststand zurückfallen könnte. Fest bleibt nur der Postgres-Zugang:
+# Postgres veröffentlicht keinen Port.
 
 services:
   db:
@@ -24,17 +31,21 @@ services:
   api:
     build: ./backend
     ports:
-      # Nur lokal: Der Teststand trägt echte Daten, Login und Schlüssel stehen
-      # öffentlich in dieser Datei. Ohne 127.0.0.1 war er im ganzen Heimnetz offen.
+      # Nur lokal: Der Teststand trägt echte Daten. Ohne 127.0.0.1 war er im
+      # ganzen Heimnetz offen.
       - "127.0.0.1:3020:8000"
     environment:
       - DATABASE_URL=postgresql://pokecollect:pokecollect@db:5432/pokecollect
-      - JWT_SECRET=teststand-secret
+      # Token-Geheimnis und Passwort-Hash aus der lokalen Zugangsdatei (#96).
+      # Compose setzt einen Wert aus der Umgebung wörtlich ein und interpoliert
+      # ihn nicht noch einmal — die $-Zeichen des bcrypt-Hashes brauchen hier
+      # also kein $$. Login: admin / Passwort aus derselben Datei. Der
+      # Start-Guard verlangt ein Passwort (Issue #1); ein in der App geänderter
+      # Passwort-Hash liegt in der Datenbank und hat Vorrang (api/v1/auth.py).
+      - JWT_SECRET=${TESTSTAND_JWT_SECRET:?fehlt - Teststand-Zugang anlegen mit sh scripts/teststand.sh einrichten (siehe .env.test.local.example)}
+      - APP_PASSWORD_HASH=${TESTSTAND_PASSWORD_HASH:?fehlt - Teststand-Zugang anlegen mit sh scripts/teststand.sh einrichten (siehe .env.test.local.example)}
       # Teststand-Web läuft auf 3021 → muss als Origin erlaubt sein.
       - CORS_ORIGINS=http://localhost:3021
-      # Login: admin / teststand (bcrypt-Hash; $ wegen Compose-Interpolation
-      # als $$ escaped). Start-Guard verlangt ein Passwort (Issue #1).
-      - APP_PASSWORD_HASH=$$2b$$12$$DeEohIVnaJLbl/RfAGZYjONLbnSdt4h0PByR61DSe87ZU3tmaJb9G
       # Gemini-Scan (#33-Verifikation): Key/Modell werden aus der HOST-Umgebung
       # durchgereicht — KEIN Secret im Repo. Zum Aktivieren vor `teststand.sh up`:
       #   export GEMINI_API_KEY="…"   (optional: export GEMINI_MODEL="…")

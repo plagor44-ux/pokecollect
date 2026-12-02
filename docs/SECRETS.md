@@ -19,7 +19,8 @@ als Umgebungsvariable vor `teststand.sh up`. Nie im Repo, nie im Chat.
 
 | Zweck | Ort |
 |---|---|
-| Lokale Entwicklung / Teststand | `.env` (in `.gitignore`), Vorlage `.env.example` |
+| Lokale Entwicklung | `.env` (in `.gitignore`), Vorlage `.env.example` |
+| Teststand-Zugang (Passwort, Passwort-Hash, Token-Geheimnis) | `.env.test.local` (in `.gitignore`) oder die Datei, auf die `TESTSTAND_ZUGANG` zeigt; Vorlage `.env.test.local.example` — Abschnitt „Teststand-Zugang" unten |
 | Betrieb auf dem Server | `.env` auf dem TrueNAS, nicht im Repo |
 | Lese-Modelle (Gemini/OpenAI/OpenRouter) | Einstellungs-Seite der App — landen verschlüsselt in der DB, `GET /settings` gibt sie nur maskiert zurück (`*_set` / `*_masked`) |
 | CI (falls je nötig) | GitHub-Secrets des Repos |
@@ -31,12 +32,71 @@ Geheimnis kann keines verlieren.
 ## Was im Repo stehen darf
 
 - `.env.example` mit **Platzhaltern** und Erklärung des Formats.
-- Test-Zugangsdaten für Wegwerf-Stapel (`docker-compose.test.yml`,
-  `docker-compose.smoke.yml`): `admin` / `teststand`, ein bcrypt-Hash davon,
-  `JWT_SECRET=teststand-secret`. Dort liegt nichts Echtes, und der Stapel ist
-  von außen nicht erreichbar.
+- Feste Test-Zugangsdaten nur für **Wegwerf-Stapel ohne bleibende Daten**:
+  Rauchtest (`docker-compose.smoke.yml`) und Gate-Container
+  (`scripts/gates.sh`), beide ohne veröffentlichten Port, dazu die CI-Läufe:
+  `admin` / `teststand`, ein bcrypt-Hash davon, je ein Wegwerf-Token-Geheimnis.
+  Dort liegt nichts Echtes, und die CI braucht sie ohne lokale Datei.
+- **Der Teststand gehört nicht dazu** (#96): Er läuft dauerhaft und behält
+  seine Daten. Sein Zugang steht nicht im Repo (Abschnitt „Teststand-Zugang").
 - **Keine echten IP-Adressen** — Platzhalter `<server-ip>` (die LAN-Adresse
   wurde einmal per `filter-branch` aus der History entfernt).
+
+## Teststand-Zugang
+
+Passwort-Hash und Token-Geheimnis des Teststands stehen nicht in
+`docker-compose.test.yml` (#96). `scripts/teststand.sh` liest sie aus
+`.env.test.local` im Checkout (in `.gitignore`) oder aus der Datei, auf die
+`TESTSTAND_ZUGANG=<pfad>` zeigt, und reicht sie als Umgebungsvariablen an
+Compose. Fehlt die Datei oder ein Wert, hat der Hash nicht die Form eines
+bcrypt-Hashes oder ist das Token-Geheimnis kürzer als 32 Zeichen, brechen `up`
+und `seed` ab; wer Compose direkt aufruft, scheitert an `${…:?}` in
+`docker-compose.test.yml`. Einen öffentlichen Standardwert gibt es nicht. Das
+Klartext-Passwort steht in keiner Befehlszeile und keiner Umgebung eines
+Kindprozesses; an `curl` geht es nur über die Standardeingabe. Hash und
+Token-Geheimnis braucht Compose, sie stehen in der Umgebung der Kindprozesse.
+Datei und Verzeichnis sollten allein dem Nutzer gehören: `up` und `seed` lesen
+die Datei als Shell-Code ein.
+
+**Einrichten** (einmal je Rechner; startet einen Container):
+
+```sh
+sh scripts/teststand.sh einrichten   # legt .env.test.local an (oder $TESTSTAND_ZUGANG)
+sh scripts/teststand.sh up
+```
+
+`einrichten` erzeugt Passwort, bcrypt-Hash und Token-Geheimnis in einem
+Wegwerf-Container (`python:3.12-slim`, dieselbe bcrypt-Version wie die API)
+und schreibt sie über die Standardausgabe direkt in die Datei, Rechte 600. Kein
+Wert erscheint im Terminal, in einer Befehlszeile, im Shell-Verlauf oder im
+Container-Protokoll (`--log-driver none`). Eine vorhandene Datei überschreibt es
+nie, und im Checkout legt es die Datei nur an, wenn Git sie nachweislich
+ignoriert.
+
+**Anmelden:** Nutzer `admin`, Passwort aus der Datei — solange am Teststand
+kein Passwort in der App gesetzt wurde (siehe unten).
+
+**Mehrere Checkouts oder Worktrees** auf einem Rechner teilen sich eine Datei
+über `TESTSTAND_ZUGANG`. Jedes `up` setzt den Zugang der Datei, die es liest;
+ein Worktree mit eigener `.env.test.local` tauscht den Zugang des laufenden
+Teststands still aus.
+
+**Erneuern:** Datei löschen, `einrichten`, `up`. Danach sind alte Anmeldungen
+ungültig (neues Token-Geheimnis), und der Bild-Spiegel holt seine Bilder einmal
+neu (`backend/app/services/bild_spiegel.py`, Kopftext).
+
+**Passwort in der App geändert?** Dann liegt der neue Hash in der Datenbank und
+hat Vorrang vor der Datei (`backend/app/api/v1/auth.py`); er bleibt auch beim
+Wechsel auf die Zugangsdatei stehen. `up` meldet sich nach dem Start einmal
+probeweise an: Gilt noch das alte öffentliche Passwort `teststand` oder lässt
+sich das nicht feststellen (eine andere Antwort als 401), bricht es mit Meldung
+ab (der Teststand läuft dann); gilt das Passwort aus der Datei nicht, warnt es.
+`seed` scheitert, bis `TESTSTAND_PASSWORD` in der Datei nachgezogen ist.
+
+**Playwright von Hand gegen den Teststand** (der reguläre Weg ist
+`sh scripts/smoke.sh` mit eigenem Stapel): Die Datei in die Shell laden
+(`set -a; . ./.env.test.local; set +a`); die Tests lesen `TESTSTAND_PASSWORD`
+(`e2e/tests/helfer.ts`). Die Rauchtests legen Karten an und löschen sie.
 
 ## Wenn doch etwas durchgerutscht ist
 

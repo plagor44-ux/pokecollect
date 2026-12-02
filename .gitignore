@@ -20,3 +20,8 @@ build/
 e2e/playwright-report/
 e2e/test-results/
 e2e/.auth/
+
+# Teststand-Zugang (#96): lokal, nie committen — Vorlage .env.test.local.example.
+# Die zweite Zeile fängt die Zwischendatei von `teststand.sh einrichten` ab.
+.env.test.local
+.env.test.local.neu.*

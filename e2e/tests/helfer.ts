@@ -1,9 +1,23 @@
 import type { APIRequestContext } from "@playwright/test";
 import { expect } from "@playwright/test";
 
-/** Adressen + Zugang kommen aus der Umgebung (docker-compose.smoke.yml). */
+/**
+ * Adressen + Zugang kommen aus der Umgebung. Der Rauch-Stapel setzt
+ * APP_PASSWORD selbst (docker-compose.smoke.yml). Von Hand gegen den Teststand
+ * gilt TESTSTAND_PASSWORD aus der lokalen Zugangsdatei (#96) — die Datei vorher
+ * in die Shell laden. Fehlt beides, bricht der Lauf hier ab: Es gibt kein
+ * Standardpasswort, das öffentlich im Repo stünde.
+ */
 export const API = process.env.API_URL ?? "http://localhost:3020";
-export const PASSWORT = process.env.APP_PASSWORD ?? "teststand";
+export const PASSWORT = ((): string => {
+  const passwort = process.env.APP_PASSWORD || process.env.TESTSTAND_PASSWORD;
+  if (!passwort) {
+    throw new Error(
+      "Kein Passwort: APP_PASSWORD (Rauch-Stapel) oder TESTSTAND_PASSWORD (lokale Teststand-Zugangsdatei, #96) setzen",
+    );
+  }
+  return passwort;
+})();
 export const STATE_PFAD = ".auth/state.json";
 
 /**
