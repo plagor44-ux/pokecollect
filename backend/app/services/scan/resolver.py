@@ -41,11 +41,23 @@ def _denominator(karten_nr: Optional[str]) -> Optional[int]:
     Nenner der Sammelnummer = offizielle Set-Größe. „113/217" → 217,
     „247/217" → 217 (Secret Rare über der offiziellen Zahl). Kein „/" oder
     nicht-numerischer Nenner → None. Für die Nummer-nur-Auflösung (#33).
+
+    Die Nummer kommt aus der Texterkennung oder direkt vom Client
+    (`POST /scan/resolve`) und wird verworfen, wenn `int()` sie ablehnt (#124):
+    `isdigit()` ist auch für „¹" oder „①" wahr, `int()` wirft dort — das war
+    ein 500er. `isdecimal()` lässt nur Ziffern durch, die `int()` kennt; das
+    `except` fängt die Stellen-Grenze von `int()` (4300) und alles, was die
+    Vorprüfung künftig anders sieht als `int()`.
     """
     if not karten_nr or "/" not in karten_nr:
         return None
     part = karten_nr.split("/", 1)[1].strip()
-    return int(part) if part.isdigit() else None
+    if not part.isdecimal():
+        return None
+    try:
+        return int(part)
+    except ValueError:
+        return None
 
 
 def _norm_name(name: Optional[str]) -> str:

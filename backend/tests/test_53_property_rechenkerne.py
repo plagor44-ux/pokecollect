@@ -16,9 +16,10 @@ Kein DB-Zugriff, keine Netzaufrufe — reine Funktionen.
 
 from decimal import Decimal
 
-from hypothesis import assume, given, settings as hyp_settings, strategies as st
+from hypothesis import assume, example, given, settings as hyp_settings, strategies as st
 
 from app.schemas._validators import reject_control_chars, strip_control_chars
+from app.services.catalog import _num
 from app.services.fx import _parse_rate
 from app.services.pricing import (
     _is_holo, _wert_plausibel, convert_usd_eur, normalize_price_source,
@@ -147,12 +148,33 @@ def test_wertebereich_haelt_die_datenbankgrenze(preis):
 
 # ── Parser: dürfen an keiner Eingabe abstürzen ──────────────────────────────
 
+# Feste Fälle (#124): Hypothesis fand „¹" nur, wenn der Zufall es zog — mit
+# frischer Beispiel-Datenbank war die Suite wieder grün. Diese laufen jedes Mal.
+# isdigit() ist für die Zeichen wahr, int() wirft; die lange Zahl liegt über der
+# Stellen-Grenze von int() und außerhalb dessen, was `texte` erzeugt.
 @given(text=texte)
+@example(text="12/¹⁶⁵")
+@example(text="7/①")
+@example(text="1/" + "9" * 5000)
 def test_kartennummer_parser_stuerzt_nie_ab(text):
     lid = local_id_from_card_nr(text)
     assert lid is None or isinstance(lid, str)
     denom = _denominator(text)
     assert denom is None or isinstance(denom, int)
+
+
+@given(text=texte)
+@example(text="0¹²")
+@example(text="9" * 5000)
+@example(text="-5")             # int() nähme es an, eine localId ist es nicht
+def test_katalog_nummer_stuerzt_nie_ab(text):
+    """localId → Sortierzahl im Katalog (#124): Ein Wurf hier brach den
+    Katalog-Lauf an dieser Karte ab. Die Zahl passt immer in die Spalte (int4).
+    Dass Zahlen erhalten bleiben, prüfen die festen Fälle in
+    test_124_ziffern_vor_int.py — diese Eigenschaft hielte auch ein `None` für
+    alles aus."""
+    n = _num(text)
+    assert n is None or (isinstance(n, int) and 0 <= n <= 2**31 - 1)
 
 
 @given(text=texte)

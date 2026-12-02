@@ -16,7 +16,9 @@ import pytest
 from app.schemas.scan import ScanRawRead
 from app.services import tcgdex
 from app.services.scan import resolver
-from app.services.scan.resolver import _denominator, _name_plausibel, resolve_one
+from app.services.scan.resolver import (
+    _denominator, _name_plausibel, resolve_one, resolve_reads,
+)
 from app.services.tcgdex import CardCount, SetRef, TcgdexCard, Variants
 
 
@@ -267,9 +269,61 @@ def test_number_only_needs_denominator(monkeypatch):
     ("TG01/TG30", None),  # alphanumerischer Nenner
     (None, None),
     ("", None),
+    # #124: isdigit() ist für diese Zeichen wahr, int() lehnt sie ab → verwerfen,
+    # nicht werfen. Erfundene Nummern.
+    ("12/¹⁶⁵", None),     # hochgestellte Ziffern
+    ("058/1²³", None),    # nur ein Teil hochgestellt
+    ("7/①", None),        # eingekreiste Ziffer
+    pytest.param("1/" + "9" * 5000, None, id="ueber-der-stellen-grenze-von-int"),
+    # int() nimmt Vorzeichen und Unterstriche an — die Vorprüfung nicht.
+    # Grenze (gemessen #124): Nur diese zwei Fälle tragen die Vorprüfung. Ein
+    # Rückfall von isdecimal() auf isdigit() bleibt grün, weil das except den
+    # int()-Wurf bei „¹" ebenfalls fängt — verhaltensgleich, nicht ungeprüft.
+    ("7/-5", None),
+    ("7/1_65", None),
+    # Gegenprobe: Was int() versteht, gilt weiter wie vor #124.
+    ("12/１６５", 165),    # Vollbreite, etwa aus einer japanischen Eingabe
+    # Der Zähler wird hier nicht gelesen: Das Beispiel aus dem Issue warf nie.
+    ("1¹/165", 165),
 ])
 def test_denominator(nr, denom):
     assert _denominator(nr) == denom
+
+
+def test_unlesbarer_nenner_kostet_den_namenstreffer_nicht(monkeypatch):
+    """
+    #124, Foto-Scan-Pfad: Set unlesbar, Nenner mit hochgestellten Ziffern, Name
+    lesbar. Vorher warf `_denominator`, `resolve_reads` fing den Fehler und
+    ersetzte den GANZEN Kandidaten durch einen leeren (Konfidenz 0) — obwohl die
+    Namenssuche die Karte gefunden hätte. Erfundene Karte, erfundene Nummer.
+    """
+    read = ScanRawRead(name="Testmon", set_code=None, number="12/¹⁶⁵",
+                       language="DE", confidence=0.7)
+
+    def _no_count(db, denom):
+        raise AssertionError("unlesbarer Nenner → kein Set-Zählabgleich")
+
+    async def fake_search(params, lang):
+        assert params == {"name": "Testmon"}
+        return [{"id": "zz124-12", "localId": "012", "name": "Testmon"}]
+
+    async def fake_get_card(cid, lang):
+        return _card(cid, "Testmon", set_id="zz124", local_id="12", official=165, dex=25)
+
+    monkeypatch.setattr(resolver, "_sets_matching_count", _no_count)
+    monkeypatch.setattr(tcgdex, "fetch_card_by_set_multilang",
+                        _boom("kein Set → kein Set+Nummer-Fetch"))
+    monkeypatch.setattr(tcgdex, "search_cards", fake_search)
+    monkeypatch.setattr(tcgdex, "get_card", fake_get_card)
+
+    # resolve_reads fängt jede Ausnahme je Kandidat — auch die AssertionErrors
+    # der Doubles oben. Ein Fehlgriff zeigt sich deshalb als fehlender Treffer.
+    [cand] = asyncio.run(resolve_reads(_FakeDB(), [read]))
+
+    assert cand.match is not None
+    assert cand.match.tcgdex_card_id == "zz124-12"
+    assert cand.suggested["karten_nr"] == "012/165"   # sauber aus TCGdex
+    assert cand.confidence > 0
 
 
 # ── Reiner Helfer _name_plausibel ────────────────────────────────────────────

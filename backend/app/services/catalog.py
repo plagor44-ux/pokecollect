@@ -37,11 +37,25 @@ log = logging.getLogger(__name__)
 _CONC = 10
 
 
+_INT4_MAX = 2**31 - 1   # local_id_num ist Integer (Postgres int4)
+
+
 def _num(local_id: Optional[str]) -> Optional[int]:
+    """localId → Zahl für Sortierung und Set-Ziel; None, wenn sie keine ist.
+    Wie `_denominator` im Scan-Resolver (#124): `isdigit()` ist auch für „²"
+    wahr, `int()` wirft dort — und ein Wurf hier bricht den Katalog-Lauf an
+    dieser Karte ab. Das `except` fängt die Stellen-Grenze von `int()`; eine
+    Zahl über int4 bräche den Lauf beim Commit ab, statt im Parser."""
     if not local_id:
         return None
     s = str(local_id)
-    return int(s) if s.isdigit() else None
+    if not s.isdecimal():
+        return None
+    try:
+        n = int(s)
+    except ValueError:
+        return None
+    return n if n <= _INT4_MAX else None
 
 
 def _apply_full(row: TcgdexCatalog, tc) -> None:
